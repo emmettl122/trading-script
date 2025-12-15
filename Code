@@ -1,0 +1,82 @@
+//@version=6
+strategy("My strategy", overlay=true, fill_orders_on_standard_ohlc = true)
+
+vp_lookback = input.int(100, "Lookback")
+vp_rows = input.int(24, "Rows")
+va_percent = input.float(70.0, "VA %")
+
+highest = ta.highest(high, vp_lookback)
+lowest = ta.lowest(low, vp_lookback)
+priceRange = highest - lowest
+rowSize = priceRange / vp_rows
+
+var volumeAtPrice = array.new<float>(vp_rows, 0.0)
+array.fill(volumeAtPrice, 0.0)
+
+for i = 0 to vp_lookback - 1
+    barVol = volume[i]
+    barHigh = high[i]
+    barLow = low[i]
+    
+    lowRow = math.floor((barLow - lowest) / rowSize)
+    highRow = math.floor((barHigh - lowest) / rowSize)
+    
+    lowRow := math.max(0, math.min(lowRow, vp_rows - 1))
+    highRow := math.max(0, math.min(highRow, vp_rows - 1))
+    
+    rowsTouched = highRow - lowRow + 1
+    volPerRow = barVol / rowsTouched
+    
+    for row = lowRow to highRow
+        currentVol = array.get(volumeAtPrice, row)
+        array.set(volumeAtPrice, row, currentVol + volPerRow)
+
+maxVol = 0.0
+pocRow = 0
+for i = 0 to vp_rows - 1
+    vol = array.get(volumeAtPrice, i)
+    if vol > maxVol
+        maxVol := vol
+        pocRow := i
+
+poc = lowest + (pocRow * rowSize) + (rowSize / 2)
+
+totalVol = array.sum(volumeAtPrice)
+targetVol = totalVol * (va_percent / 100.0)
+
+vaHighRow = pocRow
+vaLowRow = pocRow
+accumulatedVol = array.get(volumeAtPrice, pocRow)
+
+while accumulatedVol < targetVol
+    volAbove = vaHighRow < (vp_rows - 1) ? array.get(volumeAtPrice, vaHighRow + 1) : 0.0
+    volBelow = vaLowRow > 0 ? array.get(volumeAtPrice, vaLowRow - 1) : 0.0
+    
+    if volAbove > volBelow and vaHighRow < (vp_rows - 1)
+        vaHighRow += 1
+        accumulatedVol += volAbove
+    else if volBelow > 0 and vaLowRow > 0
+        vaLowRow -= 1
+        accumulatedVol += volBelow
+    else
+        break
+
+vah = lowest + (vaHighRow * rowSize) + rowSize
+val = lowest + (vaLowRow * rowSize)
+
+plot(poc, color=color.yellow, linewidth=2)
+plot(vah, color=color.blue, linewidth=1)
+plot(val, color=color.blue, linewidth=1)
+
+longCondition = close < val
+shortCondition = close > vah
+
+if (longCondition)
+    strategy.entry("long", strategy.long, 10)
+
+if (shortCondition)
+    strategy.entry("short", strategy.short, 10)
+
+if ta.cross(close, poc)
+    strategy.close("long")
+    strategy.close("short")
